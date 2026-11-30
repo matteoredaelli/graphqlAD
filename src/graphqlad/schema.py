@@ -28,13 +28,17 @@ The shared LDAP connection and search base come from the request
 from __future__ import annotations
 
 import strawberry
+from graphql import GraphQLError
 from msad import (
     check_connection,
+    disabled_users,
     find_admin_count_accounts,
     find_admin_count_groups,
     find_almost_locked_out,
     find_computers,
     find_computers_by_os,
+    find_computers_without_laps,
+    find_constrained_delegation,
     find_contacts,
     find_credentials_in_description,
     find_disabled_computers,
@@ -44,21 +48,26 @@ from msad import (
     find_groups,
     find_inactive_users,
     find_kerberos_preauth_not_required,
+    find_managed_service_accounts,
     find_must_change_password,
     find_never_expiring_accounts,
     find_not_delegated,
     find_obsolete_os_computers,
     find_ous,
     find_password_not_required,
+    find_rbcd,
     find_recently_created,
     find_recently_modified,
     find_security_groups,
     find_service_accounts,
     find_shadow_credentials,
+    find_sid_history,
     find_stale_computers,
+    find_unconstrained_delegation,
     find_users,
     find_users_without_email,
     get_computer,
+    get_dn,
     get_domain_info,
     get_gpo,
     get_group,
@@ -87,6 +96,9 @@ from msad import (
     list_sites,
     list_subnets,
     list_trusts,
+    locked_users,
+    never_expires_password,
+    password_changed_in_days,
     summarize_computer_os,
     user_groups,
     whoami,
@@ -231,6 +243,30 @@ class Query:
             has_never_expires_password=has_never_expires_password(conn, base, identifier),
             has_expired_password=has_expired_password(conn, base, identifier),
         )
+
+    @strawberry.field(description="Disabled user accounts (ACCOUNTDISABLE flag).")
+    def disabled_users(self, info: Info, limit: int = 0) -> Users:
+        ctx = _ctx(info)
+        return Users.of(disabled_users(ctx.require_conn(), ctx.base, limit=limit))
+
+    @strawberry.field(
+        description="Locked-out user accounts (lockoutTime >= 1; may include expired lockouts)."
+    )
+    def locked_users(self, info: Info) -> Users:
+        ctx = _ctx(info)
+        return Users.of(locked_users(ctx.require_conn(), ctx.base))
+
+    @strawberry.field(description="Users whose password never expires (DONT_EXPIRE_PASSWORD).")
+    def never_expires_password(self, info: Info, limit: int = 0) -> Users:
+        ctx = _ctx(info)
+        return Users.of(never_expires_password(ctx.require_conn(), ctx.base, limit=limit))
+
+    @strawberry.field(description="Is the user's password older than `maxAge` days?")
+    def user_password_older_than(
+        self, info: Info, identifier: str, max_age: int = 90
+    ) -> bool | None:
+        ctx = _ctx(info)
+        return password_changed_in_days(ctx.require_conn(), ctx.base, identifier, max_age=max_age)
 
     @strawberry.field(description="Users whose account (not password) never expires.")
     def never_expiring_accounts(self, info: Info, limit: int = 0) -> Users:
@@ -445,6 +481,72 @@ class Query:
         return Entries.of(
             find_shadow_credentials(
                 ctx.require_conn(), ctx.base, object_class="computer", limit=limit
+            )
+        )
+
+    @strawberry.field(
+        description="Risk: users/computers trusted for unconstrained Kerberos delegation "
+        "(domain controllers excluded unless includeDomainControllers)."
+    )
+    def unconstrained_delegation(
+        self, info: Info, include_domain_controllers: bool = False, limit: int = 0
+    ) -> Entries:
+        ctx = _ctx(info)
+        return Entries.of(
+            find_unconstrained_delegation(
+                ctx.require_conn(),
+                ctx.base,
+                include_domain_controllers=include_domain_controllers,
+                limit=limit,
+            )
+        )
+
+    @strawberry.field(description="Risk: accounts with constrained delegation.")
+    def constrained_delegation(self, info: Info, limit: int = 0) -> Entries:
+        ctx = _ctx(info)
+        return Entries.of(find_constrained_delegation(ctx.require_conn(), ctx.base, limit=limit))
+
+    @strawberry.field(description="Risk: objects with resource-based constrained delegation.")
+    def rbcd(self, info: Info, limit: int = 0) -> Entries:
+        ctx = _ctx(info)
+        return Entries.of(find_rbcd(ctx.require_conn(), ctx.base, limit=limit))
+
+    @strawberry.field(description="Risk: objects with a populated sIDHistory.")
+    def sid_history(self, info: Info, limit: int = 0) -> Entries:
+        ctx = _ctx(info)
+        return Entries.of(find_sid_history(ctx.require_conn(), ctx.base, limit=limit))
+
+    @strawberry.field(description='gMSA/sMSA accounts (kind: "gmsa" | "msa", both when omitted).')
+    def managed_service_accounts(
+        self, info: Info, kind: str | None = None, limit: int = 0
+    ) -> Entries:
+        ctx = _ctx(info)
+        try:
+            entries = find_managed_service_accounts(
+                ctx.require_conn(), ctx.base, kind=kind, limit=limit
+            )
+        except ValueError as exc:
+            raise GraphQLError(str(exc)) from exc
+        return Entries.of(entries)
+
+    @strawberry.field(description="Resolve a sAMAccountName (or DN) to its distinguished name.")
+    def resolve_dn(self, info: Info, entry: str) -> str | None:
+        ctx = _ctx(info)
+        return get_dn(ctx.require_conn(), ctx.base, entry)
+
+    @strawberry.field(
+        description="Risk: enabled computers with no LAPS expiration time (not covered by LAPS)."
+    )
+    def computers_without_laps(
+        self, info: Info, include_domain_controllers: bool = False, limit: int = 0
+    ) -> Computers:
+        ctx = _ctx(info)
+        return Computers.of(
+            find_computers_without_laps(
+                ctx.require_conn(),
+                ctx.base,
+                include_domain_controllers=include_domain_controllers,
+                limit=limit,
             )
         )
 

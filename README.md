@@ -283,10 +283,11 @@ and avoiding repeated lookups of the same DN, plus not blocking the event loop
 - `health`
 - **Users** (→ `User`) — `users`, `inactiveUsers`, `user`, `userStatus`,
   `neverExpiringAccounts`, `expiredAccounts`, `passwordNotRequired`,
-  `kerberosPreauthNotRequired`, `notDelegated` (risk checks).
+  `kerberosPreauthNotRequired`, `notDelegated` (risk checks), `disabledUsers`,
+  `lockedUsers`, `neverExpiresPassword`, `userPasswordOlderThan(identifier, maxAge)` (Boolean).
 - **Computers** (→ `Computer`) — `computers` (optionally
   `excludeDomainControllers: true`), `staleComputers`, `domainControllers`,
-  `osSummary`, `computer`.
+  `osSummary`, `computersWithoutLaps` (risk: no LAPS expiration time), `computer`.
 - **Groups** (→ `Group`) — `groups`, `emptyGroups`, `securityGroups`
   (optionally `scope: "global" | "domain_local" | "universal"`), `group`,
   `userGroups`, `groupMembers` (→ `User`), `isMember`.
@@ -295,7 +296,9 @@ and avoiding repeated lookups of the same DN, plus not blocking the event loop
 - **Audit** — `domainInfo`, `passwordPolicy`, `passwordPolicyViolations`
   (→ `User`), `privilegedGroups` (→ `Group`), `fsmoRoles`, `replicationConnections`,
   `replicationConflicts`, `firstLook`, `rootdse`, `trusts`, `sites`,
-  `gpos`, `gpo`, `fineGrainedPasswordPolicies`.
+  `gpos`, `gpo`, `fineGrainedPasswordPolicies`, `unconstrainedDelegation`,
+  `constrainedDelegation`, `rbcd`, `sidHistory` (risk checks),
+  `managedServiceAccounts(kind: "gmsa" | "msa")`, `resolveDn(entry)`.
 
 ## Notes
 

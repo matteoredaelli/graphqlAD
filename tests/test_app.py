@@ -100,6 +100,17 @@ def test_introspection_lists_expected_fields() -> None:
         "dnsRecords",
         "authorizedDhcpServers",
         "dfsNamespaces",
+        "unconstrainedDelegation",
+        "constrainedDelegation",
+        "rbcd",
+        "sidHistory",
+        "managedServiceAccounts",
+        "computersWithoutLaps",
+        "disabledUsers",
+        "lockedUsers",
+        "neverExpiresPassword",
+        "userPasswordOlderThan",
+        "resolveDn",
     } <= names
 
 
@@ -271,7 +282,15 @@ def test_user_returning_queries_use_user_type() -> None:
         return t.get("name") or (t.get("ofType") or {}).get("name")
 
     assert tn(qf["user"]) == "User"
-    for q in ("users", "inactiveUsers", "groupMembers", "passwordPolicyViolations"):
+    for q in (
+        "users",
+        "inactiveUsers",
+        "groupMembers",
+        "passwordPolicyViolations",
+        "disabledUsers",
+        "lockedUsers",
+        "neverExpiresPassword",
+    ):
         assert tn(qf[q]) == "Users", q
     assert tn(qf["group"]) == "Group"
     for q in ("groups", "emptyGroups", "userGroups", "privilegedGroups"):
@@ -756,3 +775,73 @@ def test_group_member_of_groups_expands_upward(monkeypatch: pytest.MonkeyPatch) 
     assert result.errors is None, result.errors
     cns = sorted(g["cn"] for g in result.data["group"]["memberOfGroups"])
     assert cns == ["P1", "P2"]
+
+
+def _dummy_ctx():  # noqa: ANN202
+    from graphqlad.context import Context
+
+    return Context(config=resolve_domain_config(env=_FAKE_ENV), conn=object())
+
+
+def test_unconstrained_delegation_passes_args_and_returns_entries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from graphqlad import schema as schema_mod
+
+    seen: dict = {}
+
+    def fake(conn, base, include_domain_controllers=False, limit=0, **_):  # noqa: ANN001
+        seen.update(dcs=include_domain_controllers, limit=limit, base=base)
+        return [{"sAMAccountName": "svc1", "blob": b"\x01\xff"}]
+
+    monkeypatch.setattr(schema_mod, "find_unconstrained_delegation", fake)
+    result = run_query(
+        "{ unconstrainedDelegation(includeDomainControllers: true, limit: 5) { count entries } }",
+        _dummy_ctx(),
+    )
+    assert result.errors is None, result.errors
+    assert seen == {"dcs": True, "limit": 5, "base": "dc=example,dc=com"}
+    data = result.data["unconstrainedDelegation"]
+    assert data["count"] == 1
+    assert data["entries"][0]["sAMAccountName"] == "svc1"
+
+
+def test_managed_service_accounts_invalid_kind_is_graphql_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = run_query('{ managedServiceAccounts(kind: "nope") { count } }', _dummy_ctx())
+    assert result.errors
+    assert "Invalid kind" in result.errors[0].message
+
+
+def test_user_password_older_than_and_resolve_dn(monkeypatch: pytest.MonkeyPatch) -> None:
+    from graphqlad import schema as schema_mod
+
+    monkeypatch.setattr(
+        schema_mod,
+        "password_changed_in_days",
+        lambda conn, base, user, max_age=90: max_age == 30,
+    )
+    monkeypatch.setattr(schema_mod, "get_dn", lambda conn, base, entry: f"CN={entry},DC=x")
+    result = run_query(
+        '{ a: userPasswordOlderThan(identifier: "u", maxAge: 30) '
+        'b: userPasswordOlderThan(identifier: "u") resolveDn(entry: "u") }',
+        _dummy_ctx(),
+    )
+    assert result.errors is None, result.errors
+    assert result.data == {"a": True, "b": False, "resolveDn": "CN=u,DC=x"}
+
+
+def test_computers_without_laps_returns_computers(monkeypatch: pytest.MonkeyPatch) -> None:
+    from graphqlad import schema as schema_mod
+
+    monkeypatch.setattr(
+        schema_mod,
+        "find_computers_without_laps",
+        lambda conn, base, **kw: [{"sAMAccountName": "PC1$", "dNSHostName": "pc1.example.com"}],
+    )
+    result = run_query(
+        "{ computersWithoutLaps { count computers { samAccountName } } }", _dummy_ctx()
+    )
+    assert result.errors is None, result.errors
+    assert result.data["computersWithoutLaps"]["count"] == 1
